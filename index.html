@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>條碼掃描</title>
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="條碼掃描">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>條碼掃描</h1>
+    <button id="btnList" class="pill" type="button">暫存 <span id="count">0</span></button>
+  </header>
+
+  <!-- 起始畫面 -->
+  <section id="home" class="home">
+    <div class="home-inner">
+      <img src="icons/icon-192.png" alt="" class="home-icon">
+      <p class="lead">掃描 QR code、Data Matrix、PDF417 與一維條碼<br>可解析 Dell PPID、SN / PN、商品條碼</p>
+      <button id="btnStart" class="primary big" type="button">開啟相機</button>
+      <p id="homeMsg" class="home-msg" hidden></p>
+      <p class="hint">手機、平板、筆電皆可使用。第一次會詢問相機權限，請按「允許」。</p>
+    </div>
+  </section>
+
+  <!-- 掃描畫面 -->
+  <section id="scanner" class="scanner" hidden>
+    <video id="video" playsinline muted autoplay></video>
+    <div id="scanBox" class="scan-box"></div>
+    <div id="focusMark" class="focus-mark"></div>
+    <div id="camStatus" class="cam-status" hidden></div>
+
+    <div class="cam-tools">
+      <select id="camSelect" aria-label="選擇相機"></select>
+      <button id="btnTorch" class="tool" type="button" hidden>手電筒</button>
+      <label id="zoomWrap" class="zoom" hidden>變焦 <input id="zoom" type="range"></label>
+      <button id="btnStop" class="tool" type="button">關閉相機</button>
+    </div>
+
+    <div class="bottom">
+      <div id="tip" class="tip">將條碼放進白框內</div>
+
+      <div id="resultCard" class="card" hidden>
+        <div class="card-head">
+          <strong>掃描結果</strong>
+          <span id="resKind" class="badge"></span>
+          <span id="resState" class="state"></span>
+        </div>
+        <dl id="resFields" class="fields"></dl>
+        <pre id="resText" class="raw"></pre>
+        <div class="actions">
+          <button id="btnLine" class="line" type="button">傳到 LINE</button>
+          <button id="btnOpenUrl" type="button" hidden>開啟網址</button>
+          <button id="btnCopy" type="button">複製</button>
+          <button id="btnShare" type="button" hidden>分享</button>
+          <span class="spacer"></span>
+          <button id="btnNext" class="primary" type="button">繼續掃描</button>
+        </div>
+      </div>
+
+      <div id="pickCard" class="card" hidden>
+        <div class="card-head"><strong>偵測到多個條碼，請選擇</strong></div>
+        <ul id="pickList" class="pick-list"></ul>
+        <div class="actions">
+          <button id="btnAddAll" type="button">全部加入暫存</button>
+          <span class="spacer"></span>
+          <button id="btnRescan" class="primary" type="button">重新掃描</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 暫存清單 -->
+  <section id="listView" class="list-view" hidden>
+    <header class="list-head">
+      <button id="btnBack" class="link" type="button">‹ 返回</button>
+      <h2>暫存清單</h2>
+      <span></span>
+    </header>
+    <p id="listEmpty" class="empty">還沒有掃描紀錄</p>
+    <ul id="records" class="records"></ul>
+    <div id="listActions" class="list-actions">
+      <button id="btnLineAll" class="line" type="button">全部傳到 LINE（不存檔）</button>
+      <div class="row">
+        <button id="btnSave" class="primary" type="button">儲存 CSV</button>
+        <button id="btnShareFile" type="button" hidden>分享 CSV 檔</button>
+        <button id="btnClear" class="danger" type="button">清空暫存</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 儲存對話框 -->
+  <dialog id="saveDialog">
+    <form method="dialog" class="dlg">
+      <h3>儲存成 CSV</h3>
+      <label>檔名 <input id="fileName" type="text" autocomplete="off"></label>
+      <div class="dlg-actions">
+        <button value="cancel" type="submit">取消</button>
+        <button value="keep" type="submit">儲存，保留暫存</button>
+        <button value="clear" type="submit" class="primary">儲存並清空暫存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,650 @@
+import { BarcodeDetector, prepareZXingModule } from '../vendor/ponyfill.js';
+import {
+  SCAN_FORMATS, kindName, codeInfo, hasFields, fields, summary, visible,
+  messageForOne, messageForMany, toCSV,
+} from './codeinfo.js';
+
+// ---------- 解碼器（zxing-cpp WebAssembly，所有瀏覽器行為一致） ----------
+
+const WASM_URL = new URL('../vendor/zxing_reader.wasm', import.meta.url).href;
+let zxingReady = null;
+function loadDecoder() {
+  if (!zxingReady) {
+    zxingReady = prepareZXingModule({
+      overrides: {
+        locateFile: (path, prefix) => (path.endsWith('.wasm') ? WASM_URL : prefix + path),
+      },
+      fireImmediately: true,
+    });
+  }
+  return zxingReady;
+}
+// 先指定 .wasm 位置（自己網站上的檔案），再建立 detector，避免去外部 CDN 下載
+loadDecoder().catch(() => {});
+const detector = new BarcodeDetector({ formats: SCAN_FORMATS });
+
+// ---------- DOM ----------
+
+const $ = (id) => document.getElementById(id);
+const el = {
+  home: $('home'), homeMsg: $('homeMsg'), btnStart: $('btnStart'),
+  scanner: $('scanner'), video: $('video'), scanBox: $('scanBox'), focusMark: $('focusMark'),
+  camStatus: $('camStatus'), camSelect: $('camSelect'), btnTorch: $('btnTorch'),
+  zoomWrap: $('zoomWrap'), zoom: $('zoom'), btnStop: $('btnStop'),
+  tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resState: $('resState'),
+  resFields: $('resFields'), resText: $('resText'), btnLine: $('btnLine'), btnOpenUrl: $('btnOpenUrl'),
+  btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'),
+  pickCard: $('pickCard'), pickList: $('pickList'), btnAddAll: $('btnAddAll'), btnRescan: $('btnRescan'),
+  btnList: $('btnList'), count: $('count'),
+  listView: $('listView'), btnBack: $('btnBack'), listEmpty: $('listEmpty'), records: $('records'),
+  listActions: $('listActions'), btnLineAll: $('btnLineAll'), btnSave: $('btnSave'),
+  btnShareFile: $('btnShareFile'), btnClear: $('btnClear'),
+  saveDialog: $('saveDialog'), fileName: $('fileName'), toast: $('toast'),
+};
+
+// ---------- 暫存清單（localStorage，新到舊） ----------
+
+const STORE_KEY = 'qrscanner.records.v1';
+let records = [];
+try { records = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch { records = []; }
+
+function persist() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(records)); } catch { toast('無法寫入暫存（瀏覽器儲存空間已滿或為私密瀏覽）'); }
+  el.count.textContent = records.length;
+}
+/** 加入暫存；相同內容已存在時回傳 false */
+function addRecord(value, kind) {
+  if (records.some((r) => r.value === value)) return false;
+  records.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), date: new Date().toISOString(), kind, value });
+  persist();
+  return true;
+}
+persist();
+
+// ---------- 小工具 ----------
+
+let toastTimer;
+function toast(msg, ms = 2200) {
+  el.toast.textContent = msg;
+  el.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.toast.hidden = true; }, ms);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('已複製');
+}
+
+const canShareText = typeof navigator.share === 'function';
+async function shareText(text) {
+  if (!canShareText) { await copyText(text); return; }
+  try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') copyText(text); }
+}
+
+// LINE 單則訊息上限 5000 字，保留餘裕
+const LINE_MAX = 4500;
+function sendToLine(text) {
+  if (text.length > LINE_MAX) {
+    toast('內容超過 4500 字，改用分享。建議改存 CSV 傳檔案', 3500);
+    shareText(text);
+    return;
+  }
+  const url = 'https://line.me/R/share?text=' + encodeURIComponent(text);
+  // 手機有裝 LINE 時會直接開啟 LINE 選聊天室；筆電會開 LINE 分享網頁
+  const w = window.open(url, '_blank', 'noopener');
+  if (!w) location.href = url;
+}
+
+function webURL(text) {
+  const t = text.trim();
+  if (!/^https?:\/\//i.test(t)) return null;
+  try { return new URL(t).href; } catch { return null; }
+}
+
+// 掃到時的提示音（iOS 不支援震動，用聲音與白框變色代替）
+let audioCtx;
+function unlockAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { /* 無聲音也沒關係 */ }
+}
+function beep() {
+  if (navigator.vibrate) navigator.vibrate(60);
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.frequency.value = 1760;
+  g.gain.setValueAtTime(0.12, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+  o.connect(g).connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + 0.13);
+}
+
+// ---------- 起始畫面的環境檢查 ----------
+
+const ua = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const inLine = /\bLine\//i.test(ua);
+const inOtherApp = /FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+
+function showHomeMsg(html) {
+  el.homeMsg.innerHTML = html;
+  el.homeMsg.hidden = false;
+}
+
+function externalBrowserLink() {
+  const u = new URL(location.href);
+  u.searchParams.set('openExternalBrowser', '1');
+  return u.href;
+}
+
+if (inLine) {
+  showHomeMsg(`目前在 LINE 內建瀏覽器中，相機可能無法使用。\n<a href="${externalBrowserLink()}">改用 ${isIOS ? 'Safari' : '預設瀏覽器'} 開啟</a>`);
+} else if (inOtherApp) {
+  showHomeMsg('目前在 App 內建瀏覽器中，相機可能無法使用。\n請點右上角選單，選「在瀏覽器中開啟」。');
+}
+if (!window.isSecureContext) {
+  showHomeMsg('此網頁不是透過 HTTPS 開啟，瀏覽器不允許使用相機。\n請改用 https:// 開頭的網址。');
+} else if (!navigator.mediaDevices?.getUserMedia) {
+  showHomeMsg('此瀏覽器不支援開啟相機，請改用 Safari、Chrome 或 Edge 最新版。');
+}
+
+// ---------- 相機 ----------
+
+const CAM_KEY = 'qrscanner.camera';
+const ZOOM_KEY = 'qrscanner.zoom';
+let stream = null;
+let track = null;
+let wantCamera = false;
+let scanning = false;
+let torchOn = false;
+let caps = {};
+
+function setStatus(msg) {
+  el.camStatus.textContent = msg || '';
+  el.camStatus.hidden = !msg;
+}
+
+function permissionHelp() {
+  if (isIOS) {
+    return '相機權限被拒絕。\n請到 iPhone「設定」→「Safari」→「相機」改為「允許」，\n或點網址列左邊的「大小」圖示 →「網站設定」→「相機」→「允許」，再重新整理網頁。';
+  }
+  if (/Android/i.test(ua)) {
+    return '相機權限被拒絕。\n請點網址列左側的圖示 →「權限」→「相機」→「允許」，再重新整理網頁。';
+  }
+  return '相機權限被拒絕。\n請點網址列左側的鎖頭（或相機）圖示，把「相機」改為「允許」，再重新整理網頁。';
+}
+
+function cameraErrorText(e) {
+  switch (e?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError': return permissionHelp();
+    case 'NotFoundError':
+    case 'OverconstrainedError': return '找不到可用的相機。';
+    case 'NotReadableError':
+    case 'AbortError': return '相機正被其他 App 或分頁使用，請關閉後再試。';
+    default: return `相機無法啟動：${e?.message || e}`;
+  }
+}
+
+async function openStream() {
+  const saved = localStorage.getItem(CAM_KEY);
+  const base = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  const tries = [];
+  if (saved) tries.push({ video: { ...base, deviceId: { exact: saved } }, audio: false });
+  tries.push({ video: { ...base, facingMode: { ideal: 'environment' } }, audio: false });
+  tries.push({ video: true, audio: false });
+  let lastErr;
+  for (const c of tries) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(c);
+    } catch (e) {
+      lastErr = e;
+      if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw e;
+      if (c.video?.deviceId) localStorage.removeItem(CAM_KEY);
+    }
+  }
+  throw lastErr;
+}
+
+async function startCamera() {
+  wantCamera = true;
+  el.home.hidden = true;
+  el.scanner.hidden = false;
+  setStatus('相機啟動中…');
+  stopStream();
+  try {
+    await loadDecoder();
+  } catch (e) {
+    console.error('[QRScanner] decoder', e);
+    zxingReady = null;
+    setStatus('條碼解碼器載入失敗，請確認網路後重新整理網頁。');
+    return;
+  }
+  try {
+    const s = await openStream();
+    if (!wantCamera) { s.getTracks().forEach((t) => t.stop()); return; }
+    stream = s;
+    track = stream.getVideoTracks()[0];
+    el.video.srcObject = stream;
+    await el.video.play().catch(() => {});
+    await waitForVideo();
+    setStatus(null);
+    await setupTrackFeatures();
+    await fillCameraList();
+    layoutBox();
+    // 原本停在結果畫面或清單時，不要自動開始掃
+    if (el.resultCard.hidden && el.pickCard.hidden && el.listView.hidden) resumeScan();
+  } catch (e) {
+    console.error('[QRScanner]', e);
+    setStatus(cameraErrorText(e));
+  }
+}
+
+function waitForVideo() {
+  return new Promise((resolve) => {
+    if (el.video.videoWidth) return resolve();
+    el.video.addEventListener('loadedmetadata', () => resolve(), { once: true });
+    setTimeout(resolve, 3000);
+  });
+}
+
+function stopStream() {
+  scanning = false;
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  track = null;
+  torchOn = false;
+}
+
+function closeCamera() {
+  wantCamera = false;
+  stopStream();
+  el.video.srcObject = null;
+  el.scanner.hidden = true;
+  el.home.hidden = false;
+  hideCards();
+}
+
+async function fillCameraList() {
+  try {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const current = track?.getSettings().deviceId;
+    el.camSelect.innerHTML = '';
+    devices.forEach((d, i) => {
+      const o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || `相機 ${i + 1}`;
+      if (d.deviceId === current) o.selected = true;
+      el.camSelect.appendChild(o);
+    });
+    el.camSelect.hidden = devices.length < 2;
+  } catch { el.camSelect.hidden = true; }
+}
+
+async function setupTrackFeatures() {
+  caps = track?.getCapabilities ? track.getCapabilities() : {};
+  // 連續自動對焦（支援時）
+  if (caps.focusMode?.includes('continuous')) {
+    try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* 忽略 */ }
+  }
+  // 手電筒
+  el.btnTorch.hidden = !caps.torch;
+  el.btnTorch.textContent = '手電筒';
+  // 變焦
+  if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+    el.zoom.min = caps.zoom.min;
+    el.zoom.max = Math.min(caps.zoom.max, 8);
+    el.zoom.step = caps.zoom.step || 0.1;
+    const saved = Number(localStorage.getItem(ZOOM_KEY));
+    const z = saved && saved >= caps.zoom.min && saved <= caps.zoom.max ? saved : (track.getSettings().zoom || caps.zoom.min);
+    el.zoom.value = z;
+    if (saved) applyZoom(z);
+    el.zoomWrap.hidden = false;
+  } else {
+    el.zoomWrap.hidden = true;
+  }
+}
+
+async function applyZoom(z) {
+  try { await track.applyConstraints({ advanced: [{ zoom: Number(z) }] }); } catch { /* 忽略 */ }
+}
+
+// ---------- 白框與偵測範圍 ----------
+
+let boxRect = { x: 0, y: 0, w: 0, h: 0 };
+function layoutBox() {
+  const cw = el.scanner.clientWidth;
+  const ch = el.scanner.clientHeight;
+  const w = Math.min(Math.max(200, cw - 40), 720);
+  const h = cw > 900 ? 280 : 220;
+  boxRect = { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
+  Object.assign(el.scanBox.style, { left: `${boxRect.x}px`, top: `${boxRect.y}px`, width: `${w}px`, height: `${h}px` });
+}
+window.addEventListener('resize', layoutBox);
+
+/** 白框（畫面座標，四邊各多留 8px 容錯）換算成影片像素座標 */
+function boxInVideo() {
+  const vw = el.video.videoWidth;
+  const vh = el.video.videoHeight;
+  const cw = el.video.clientWidth;
+  const ch = el.video.clientHeight;
+  if (!vw || !vh || !cw || !ch) return null;
+  const scale = Math.max(cw / vw, ch / vh); // object-fit: cover
+  const offX = (cw - vw * scale) / 2;
+  const offY = (ch - vh * scale) / 2;
+  const pad = 8;
+  let x = (boxRect.x - pad - offX) / scale;
+  let y = (boxRect.y - pad - offY) / scale;
+  let w = (boxRect.w + pad * 2) / scale;
+  let h = (boxRect.h + pad * 2) / scale;
+  x = Math.max(0, x); y = Math.max(0, y);
+  w = Math.min(vw - x, w); h = Math.min(vh - y, h);
+  return { x, y, w, h };
+}
+
+// ---------- 掃描迴圈 ----------
+
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const COLLECT_MS = 600; // 偵測到後再收集一下，把同一張標籤上的其他條碼一起抓到
+let collected = null;
+let collectUntil = 0;
+
+function resumeScan() {
+  hideCards();
+  collected = null;
+  if (scanning || !track) return;
+  scanning = true;
+  loop();
+}
+
+async function loop() {
+  if (!scanning) return;
+  const r = boxInVideo();
+  if (r && r.w > 10 && r.h > 10) {
+    // 解析度上限 1600px，避免低階手機太慢
+    const s = Math.min(1, 1600 / Math.max(r.w, r.h));
+    canvas.width = Math.round(r.w * s);
+    canvas.height = Math.round(r.h * s);
+    ctx.drawImage(el.video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
+    try {
+      const codes = await detector.detect(canvas);
+      if (codes.length) onDetected(codes);
+    } catch (e) {
+      console.warn('[QRScanner] detect', e);
+    }
+  }
+  if (collected && performance.now() >= collectUntil) {
+    finishCollect();
+    return;
+  }
+  if (scanning) setTimeout(loop, collected ? 40 : 90);
+}
+
+function onDetected(codes) {
+  if (!collected) {
+    collected = new Map();
+    collectUntil = performance.now() + COLLECT_MS;
+    el.scanBox.classList.add('hit');
+  }
+  for (const c of codes) {
+    const value = c.rawValue;
+    if (!value || collected.has(value)) continue;
+    collected.set(value, { value, kind: kindName(c.format, value) });
+  }
+}
+
+function finishCollect() {
+  scanning = false;
+  const list = [...collected.values()];
+  collected = null;
+  setTimeout(() => el.scanBox.classList.remove('hit'), 300);
+  if (!list.length) { resumeScan(); return; }
+  beep();
+  if (list.length === 1) showResult(list[0]);
+  else showPicker(list);
+}
+
+// ---------- 結果卡片 ----------
+
+let current = null;
+
+function hideCards() {
+  el.resultCard.hidden = true;
+  el.pickCard.hidden = true;
+  el.tip.hidden = false;
+}
+
+function renderFields(dl, info) {
+  dl.innerHTML = '';
+  for (const [k, v] of fields(info)) {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    dl.append(dt, dd);
+  }
+  dl.hidden = !hasFields(info);
+}
+
+function showResult(code) {
+  current = code;
+  const isNew = addRecord(code.value, code.kind);
+  el.tip.hidden = true;
+  el.pickCard.hidden = true;
+  el.resKind.textContent = code.kind;
+  el.resState.textContent = isNew ? '已加入暫存' : '已在暫存清單中';
+  el.resState.className = 'state ' + (isNew ? 'new' : 'dup');
+  renderFields(el.resFields, codeInfo(code.value, code.kind));
+  el.resText.textContent = visible(code.value);
+  el.btnOpenUrl.hidden = !webURL(code.value);
+  el.btnShare.hidden = !canShareText;
+  el.btnCopy.textContent = '複製';
+  el.resultCard.hidden = false;
+}
+
+function showPicker(list) {
+  el.tip.hidden = true;
+  el.resultCard.hidden = true;
+  el.pickList.innerHTML = '';
+  for (const c of list) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    const info = codeInfo(c.value, c.kind);
+    b.textContent = summary(info) || visible(c.value);
+    const small = document.createElement('small');
+    small.textContent = c.kind;
+    b.appendChild(small);
+    b.addEventListener('click', () => showResult(c));
+    li.appendChild(b);
+    el.pickList.appendChild(li);
+  }
+  el.btnAddAll.onclick = () => {
+    const n = list.filter((c) => addRecord(c.value, c.kind)).length;
+    toast(n ? `已加入 ${n} 筆` : '都已在暫存清單中');
+    resumeScan();
+  };
+  el.pickCard.hidden = false;
+}
+
+// ---------- 暫存清單畫面 ----------
+
+let lastCSV = null;
+
+function renderList() {
+  el.records.innerHTML = '';
+  el.listEmpty.hidden = records.length > 0;
+  el.listActions.hidden = records.length === 0 && !lastCSV;
+  el.btnLineAll.hidden = records.length === 0;
+  el.btnSave.disabled = records.length === 0;
+  el.btnClear.hidden = records.length === 0;
+  el.btnShareFile.hidden = !lastCSV;
+  for (const r of records) {
+    const info = codeInfo(r.value, r.kind);
+    const li = document.createElement('li');
+    const top = document.createElement('div');
+    top.className = 'rec-top';
+    top.textContent = `${r.kind} · ${new Date(r.date).toLocaleString('zh-TW', { hour12: false })}`;
+    const main = document.createElement('div');
+    main.className = 'rec-main';
+    main.textContent = summary(info) || visible(r.value);
+    li.append(top, main);
+    if (summary(info) && !info.ppid && !info.gtin && summary(info) !== visible(r.value)) {
+      const raw = document.createElement('div');
+      raw.className = 'rec-raw';
+      raw.textContent = visible(r.value);
+      li.appendChild(raw);
+    }
+    const act = document.createElement('div');
+    act.className = 'rec-actions';
+    const mk = (label, fn, cls) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      if (cls) b.className = cls;
+      b.addEventListener('click', fn);
+      act.appendChild(b);
+    };
+    mk('複製', () => copyText(r.value));
+    mk('傳到 LINE', () => sendToLine(messageForOne(r.value, r.kind)));
+    mk('刪除', () => {
+      records = records.filter((x) => x.id !== r.id);
+      persist();
+      renderList();
+    }, 'danger');
+    li.appendChild(act);
+    el.records.appendChild(li);
+  }
+}
+
+function openList() {
+  scanning = false;
+  renderList();
+  el.listView.hidden = false;
+}
+function closeList() {
+  el.listView.hidden = true;
+  if (wantCamera && el.resultCard.hidden && el.pickCard.hidden) resumeScan();
+}
+
+function defaultFileName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `scan_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+function saveCSV(rawName, clear) {
+  let name = rawName.trim().replace(/[/\\:?%*|"<>]/g, '_').replace(/\.csv$/i, '');
+  if (!name) name = defaultFileName();
+  const blob = new Blob(['﻿' + toCSV(records)], { type: 'text/csv;charset=utf-8' });
+  const file = new File([blob], `${name}.csv`, { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  lastCSV = navigator.canShare?.({ files: [file] }) ? file : null;
+  if (clear) { records = []; persist(); }
+  renderList();
+  toast(isIOS ? `已下載 ${file.name}（「檔案」App →「下載項目」）` : `已下載 ${file.name}`, 3500);
+}
+
+// ---------- 事件 ----------
+
+el.btnStart.addEventListener('click', () => { unlockAudio(); startCamera(); });
+el.btnStop.addEventListener('click', closeCamera);
+el.btnNext.addEventListener('click', resumeScan);
+el.btnRescan.addEventListener('click', resumeScan);
+el.btnCopy.addEventListener('click', async () => { if (current) { await copyText(current.value); el.btnCopy.textContent = '已複製'; } });
+el.btnShare.addEventListener('click', () => current && shareText(messageForOne(current.value, current.kind)));
+el.btnLine.addEventListener('click', () => current && sendToLine(messageForOne(current.value, current.kind)));
+el.btnOpenUrl.addEventListener('click', () => { const u = current && webURL(current.value); if (u) window.open(u, '_blank', 'noopener'); });
+
+el.camSelect.addEventListener('change', () => {
+  localStorage.setItem(CAM_KEY, el.camSelect.value);
+  localStorage.removeItem(ZOOM_KEY);
+  startCamera();
+});
+el.zoom.addEventListener('input', () => {
+  localStorage.setItem(ZOOM_KEY, el.zoom.value);
+  applyZoom(el.zoom.value);
+});
+el.btnTorch.addEventListener('click', async () => {
+  torchOn = !torchOn;
+  try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { torchOn = false; }
+  el.btnTorch.textContent = torchOn ? '關手電筒' : '手電筒';
+});
+
+// 點畫面對焦（Android Chrome 等支援時才有作用；iOS Safari 只能自動對焦）
+let tapFocusWarned = false;
+el.video.addEventListener('click', async (ev) => {
+  if (!track) return;
+  const canPoint = caps.focusMode?.includes('single-shot') || caps.focusMode?.includes('manual');
+  if (!canPoint) {
+    if (!tapFocusWarned) { toast('此瀏覽器不支援點擊對焦，相機會自動對焦'); tapFocusWarned = true; }
+    return;
+  }
+  const r = el.video.getBoundingClientRect();
+  const x = (ev.clientX - r.left) / r.width;
+  const y = (ev.clientY - r.top) / r.height;
+  el.focusMark.style.left = `${ev.clientX - r.left}px`;
+  el.focusMark.style.top = `${ev.clientY - r.top}px`;
+  el.focusMark.classList.add('show');
+  setTimeout(() => el.focusMark.classList.remove('show'), 900);
+  try {
+    await track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x, y }], focusMode: 'single-shot' }] });
+    // 幾秒後回到連續自動對焦，換下一張標籤時不用再點
+    setTimeout(() => track?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 4000);
+  } catch { /* 忽略 */ }
+});
+
+el.btnList.addEventListener('click', openList);
+el.btnBack.addEventListener('click', closeList);
+el.btnLineAll.addEventListener('click', () => records.length && sendToLine(messageForMany(records)));
+el.btnClear.addEventListener('click', () => {
+  if (confirm(`確定清空 ${records.length} 筆暫存？`)) { records = []; persist(); renderList(); }
+});
+el.btnSave.addEventListener('click', () => {
+  el.fileName.value = defaultFileName();
+  el.saveDialog.showModal();
+});
+el.saveDialog.addEventListener('close', () => {
+  const v = el.saveDialog.returnValue;
+  if (v === 'keep' || v === 'clear') saveCSV(el.fileName.value, v === 'clear');
+});
+el.btnShareFile.addEventListener('click', async () => {
+  if (!lastCSV) return;
+  try { await navigator.share({ files: [lastCSV] }); } catch { /* 取消 */ }
+});
+
+// 切到背景時關相機，回來時自動重開
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (stream) stopStream();
+  } else if (wantCamera && !stream) {
+    startCamera();
+  }
+});
+
+// PWA：離線快取
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
