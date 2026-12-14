@@ -118,6 +118,25 @@ function parseMH10(s, info) {
   return info.sn != null || info.pn != null;
 }
 
+/**
+ * 以括號標示欄位的格式（例：SK hynix 記憶體 Data Matrix）：
+ * (L)96GB 2Rx4 PC5-5600B-RA0-1010-XT(S)80AD0123319776A1AF(P)HMCGM4MGBRB244N
+ * S=序號、P=料號、L=規格
+ */
+function parseParen(s, info) {
+  if (!/^\([A-Z0-9]{1,3}\)/.test(s)) return false;
+  const re = /\(([A-Z0-9]{1,3})\)([^(]*)/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const v = m[2].trim();
+    if (!v) continue;
+    if (m[1] === 'S') info.sn = v;
+    else if (m[1] === 'P') info.pn = v;
+    else if (m[1] === 'L') info.spec = v;
+  }
+  return info.sn != null || info.pn != null;
+}
+
 /** 文字中帶有「SN:xxx」「PN:xxx」「S/N xxx」「P/N xxx」 */
 function parseKeyValues(s, info) {
   const find = (keys) => {
@@ -149,13 +168,14 @@ export function codeInfo(raw, kind) {
   const mayBeRetail = !kind || RETAIL_KINDS.includes(kind);
   if (mayBeRetail && isValidGTIN(value)) { info.gtin = value; return info; }
   if (parseMH10(value, info)) return info;
+  if (parseParen(value, info)) return info;
   parseKeyValues(value, info);
   if (info.sn == null && info.pn == null) parsePrefixed(value, info);
   return info;
 }
 
 export function hasFields(info) {
-  return !!(info.ppid || info.sn || info.pn || info.lot || info.gtin);
+  return !!(info.ppid || info.sn || info.pn || info.lot || info.gtin || info.spec);
 }
 
 /** 依顯示順序排好的 [名稱, 值] */
@@ -179,6 +199,7 @@ export function fields(info) {
   if (info.sn) f.push(['SN', info.sn]);
   if (info.pn) f.push(['PN', info.pn]);
   if (info.lot) f.push(['Lot', info.lot]);
+  if (info.spec) f.push(['規格', info.spec]);
   return f;
 }
 

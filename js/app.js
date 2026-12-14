@@ -470,7 +470,48 @@ const ctx = canvas.getContext('2d', { willReadFrequently: true });
 const COLLECT_MS = 600; // 偵測到後再收集一下，把同一張標籤上的其他條碼一起抓到
 let collected = null;
 let collectUntil = 0;
-let upscale = false;
+let variantIdx = -1;
+// up：放大倍數；bridge：補線的範圍（像素）
+const VARIANTS_1D = [{ up: 1 }, { up: 2 }, { up: 1, bridge: 3 }, { up: 1, bridge: 4 }];
+const VARIANTS_2D = [{ up: 1 }, { up: 2 }, { up: 1, bridge: 2 }];
+
+/**
+ * 補線：取 k×k 範圍內最暗的值（灰階最小值濾波）。
+ * 熱感印表機的印字頭有壞點時，粗黑條中間會出現一條細白線，把一條粗線切成好幾條細線，
+ * 解碼器就會讀錯（例如 SK hynix 記憶體上方 SN 條碼）。先把小於 k 像素的白縫補起來再解。
+ * 對條碼方向沒有要求（水平、垂直都適用）。
+ */
+function bridgeGaps(img, k) {
+  const { width: w, height: h, data } = img;
+  const g = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8;
+  const before = Math.floor(k / 2);
+  const after = k - 1 - before;
+  const tmp = new Uint8ClampedArray(w * h);
+  // 水平
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let m = 255;
+      const x0 = Math.max(0, x - before);
+      const x1 = Math.min(w - 1, x + after);
+      for (let t = x0; t <= x1; t++) if (g[row + t] < m) m = g[row + t];
+      tmp[row + x] = m;
+    }
+  }
+  // 垂直
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - before);
+    const y1 = Math.min(h - 1, y + after);
+    for (let x = 0; x < w; x++) {
+      let m = 255;
+      for (let t = y0; t <= y1; t++) { const p = tmp[t * w + x]; if (p < m) m = p; }
+      const o = (y * w + x) * 4;
+      data[o] = data[o + 1] = data[o + 2] = m;
+    }
+  }
+  return img;
+}
 let scanStarted = 0;
 
 function resumeScan() {
@@ -487,19 +528,21 @@ async function loop() {
   if (!scanning) return;
   const r = boxInVideo();
   if (r && r.w > 10 && r.h > 10) {
-    // 每隔一張把畫面放大 2 倍再解：細線只有 1.5 到 2 像素的一維條碼，放大後較容易解出
-    upscale = !upscale;
-    const maxDim = upscale ? 2400 : 1600;
-    const want = upscale ? 2 : 1;
-    const s = Math.min(want, maxDim / Math.max(r.w, r.h));
-    if (!upscale || s > 1.2) {
+    // 輪流用不同方式處理畫面再解碼（一般、放大 2 倍、補線 3 / 4 像素）
+    const variants = mode === '2d' ? VARIANTS_2D : VARIANTS_1D;
+    variantIdx = (variantIdx + 1) % variants.length;
+    const v = variants[variantIdx];
+    const maxDim = v.up > 1 ? 2400 : 1600;
+    const s = Math.min(v.up, maxDim / Math.max(r.w, r.h));
+    if (v.up === 1 || s > 1.2) {
       canvas.width = Math.round(r.w * s);
       canvas.height = Math.round(r.h * s);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(el.video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
       try {
-        const codes = await detectors[mode].detect(canvas);
+        const src = v.bridge ? bridgeGaps(ctx.getImageData(0, 0, canvas.width, canvas.height), v.bridge) : canvas;
+        const codes = await detectors[mode].detect(src);
         if (codes.length) onDetected(codes);
       } catch (e) {
         console.warn('[QRScanner] detect', e);

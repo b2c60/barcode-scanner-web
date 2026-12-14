@@ -9,8 +9,9 @@
 ## 功能
 - 相機預覽，只讀白框內的條碼；一張標籤有多個條碼時列出讓你選，或全部加入暫存
 - 掃描模式切換：全部（預設）／一維條碼（扁長白框、只解一維格式，較快）／2D（方框、只解 Data Matrix、QR、PDF417），各模式各自記住變焦
+- 一維條碼補線處理：熱感印表機印字頭壞點造成粗黑條中間有細白線時，掃描會輪流試「補線」後的畫面，避免讀錯（例如 SK hynix 記憶體上方 SN 條碼）
 - 支援格式：QR code、Data Matrix、PDF417、Code 128 / 39 / 93、EAN-13 / 8、UPC-A / E、ITF
-- 解析規則與 iOS 版相同：Dell PPID（23 碼）、MH10 / ISO 15434 Data Matrix、SN: / PN: 文字、SN 開頭序號、商品條碼檢查碼與 GS1 國碼
+- 解析規則與 iOS 版相同：Dell PPID（23 碼）、MH10 / ISO 15434 Data Matrix、括號欄位格式 (L)規格(S)序號(P)料號（SK hynix 記憶體 Data Matrix）、SN: / PN: 文字、SN 開頭序號、商品條碼檢查碼與 GS1 國碼
 - 料件類別下拉選單（CPU、SSD、RAM、HSK、FAN、Riser、BP、Chassis、PSU、cable、Mechanical part、HPM、PERC）：會記住上次選的類別並套用到下一筆，暫存清單裡也能改；LINE 訊息與 CSV 都會帶出類別
 - 結果畫面「重新掃描」：剛加入暫存的這筆會被捨棄（掃錯或不要的），再回到掃描；「繼續掃描」則保留這筆
 - 暫存清單（關掉瀏覽器仍保留，相同內容不重複）、傳到 LINE、系統分享、複製、開啟網址
