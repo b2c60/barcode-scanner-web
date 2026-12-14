@@ -24,6 +24,7 @@
       <img src="icons/icon-192.png" alt="" class="home-icon">
       <p class="lead">掃描 QR code、Data Matrix、PDF417 與一維條碼<br>可解析 Dell PPID、SN / PN、商品條碼</p>
       <button id="btnStart" class="primary big" type="button">開啟相機</button>
+      <p class="alt-actions"><button id="btnPhotoHome" class="link" type="button">拍照辨識</button>・<button id="btnManualHome" class="link" type="button">手動輸入</button></p>
       <p id="homeMsg" class="home-msg" hidden></p>
       <p class="hint">手機、平板、筆電皆可使用。第一次會詢問相機權限，請按「允許」。</p>
     </div>
@@ -42,6 +43,7 @@
       <button id="btnTorch" class="tool" type="button" hidden>手電筒</button>
       <label id="zoomWrap" class="zoom" hidden>變焦 <input id="zoom" type="range"> <span id="zoomVal"></span></label>
       <span id="camInfo" class="cam-info"></span>
+      <button id="btnPhoto" class="tool" type="button">拍照辨識</button>
       <button id="btnStop" class="tool" type="button">關閉相機</button>
       <div id="modeBar" class="mode-bar" role="group" aria-label="掃描模式">
         <button type="button" data-mode="all">全部</button>
@@ -119,6 +121,29 @@
       </div>
     </form>
   </dialog>
+
+  <!-- 拍照辨識：iOS / Android 會直接開相機拍一張高解析度照片 -->
+  <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+
+  <!-- 條碼讀不到時：文字辨識建議 + 手動輸入 -->
+  <dialog id="manualDialog">
+    <form method="dialog" class="dlg">
+      <h3 id="manualTitle">手動輸入</h3>
+      <img id="manualImg" class="manual-img" alt="" hidden>
+      <p id="manualMsg" class="dlg-msg"></p>
+      <div id="ocrBox" hidden>
+        <p id="ocrStatus" class="dlg-msg"></p>
+        <div id="ocrCands" class="ocr-cands"></div>
+      </div>
+      <label>內容 <input id="manualValue" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="例如 SN2305168997"></label>
+      <div class="dlg-actions">
+        <button value="ok" type="submit" class="primary">加入暫存</button>
+        <button value="cancel" type="submit" formnovalidate>取消</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busyText">辨識中…</p></div>
 
   <div id="toast" class="toast" hidden></div>
 

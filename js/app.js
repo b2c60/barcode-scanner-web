@@ -516,6 +516,8 @@ let scanStarted = 0;
 
 function resumeScan() {
   hideCards();
+  // 從起始畫面拍照辨識過來時相機還沒開，這時再開相機
+  if (!wantCamera) { startCamera(); return; }
   collected = null;
   scanStarted = performance.now();
   el.tip.textContent = tipText();
@@ -747,6 +749,207 @@ function saveCSV(rawName, clear) {
 // ---------- 事件 ----------
 
 el.btnStart.addEventListener('click', () => { unlockAudio(); startCamera(); });
+
+// ---------- 拍照辨識 ----------
+
+const photoEls = {
+  input: $('photoInput'), busy: $('busy'), busyText: $('busyText'),
+  dlg: $('manualDialog'), title: $('manualTitle'), img: $('manualImg'), msg: $('manualMsg'),
+  ocrBox: $('ocrBox'), ocrStatus: $('ocrStatus'), ocrCands: $('ocrCands'), value: $('manualValue'),
+};
+
+function busy(text) {
+  photoEls.busyText.textContent = text || '';
+  photoEls.busy.hidden = !text;
+}
+
+function openPhoto() {
+  unlockAudio();
+  scanning = false;
+  photoEls.input.value = '';
+  photoEls.input.click();
+}
+
+async function loadPhoto(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return { img, url };
+}
+
+/** 照片畫到 canvas（最長邊 maxDim），回傳 canvas */
+function photoCanvas(img, maxDim) {
+  const s = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s);
+  c.height = Math.round(img.naturalHeight * s);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+/**
+ * 用不同解析度與補線處理各解一次，把讀到的條碼合併。
+ * 同一張標籤上常有好讀的（PN）和難讀的（印字頭壞點的 SN），所以不在第一次讀到就停。
+ */
+async function decodePhoto(img) {
+  const det = detectors.all; // 照片一律解全部格式，標籤上有多個條碼時列出來選
+  const steps = [
+    { dim: 2000 }, { dim: 3200 },
+    { dim: 2000, bridge: 3 }, { dim: 2000, bridge: 4 },
+    { dim: 3200, bridge: 4 }, { dim: 3200, bridge: 5 }, { dim: 3200, bridge: 6 },
+    { dim: 1200, bridge: 2 },
+  ];
+  const found = new Map();
+  const t0 = performance.now();
+  for (const st of steps) {
+    if (performance.now() - t0 > 8000 && found.size) break; // 慢的手機最多等約 8 秒
+    const c = photoCanvas(img, st.dim);
+    let src = c;
+    if (st.bridge) src = bridgeGaps(c.getContext('2d').getImageData(0, 0, c.width, c.height), st.bridge);
+    try {
+      for (const code of await det.detect(src)) if (code.rawValue && !found.has(code.rawValue)) found.set(code.rawValue, code);
+    } catch (e) { console.warn('[QRScanner] photo detect', e); }
+  }
+  return [...found.values()];
+}
+
+async function handlePhoto(file) {
+  if (!file) { if (wantCamera) resumeScan(); return; }
+  busy('辨識照片中…');
+  let photo;
+  try {
+    photo = await loadPhoto(file);
+    const codes = await decodePhoto(photo.img);
+    busy(null);
+    if (codes.length) {
+      // 顯示在掃描畫面的結果卡片上
+      el.home.hidden = true;
+      el.scanner.hidden = false;
+      const map = new Map();
+      for (const c of codes) if (c.rawValue && !map.has(c.rawValue)) map.set(c.rawValue, { value: c.rawValue, kind: kindName(c.format, c.rawValue) });
+      const list = [...map.values()];
+      beep();
+      if (list.length === 1) showResult(list[0]); else showPicker(list);
+      URL.revokeObjectURL(photo.url);
+      return;
+    }
+    openManual(photo);
+  } catch (e) {
+    console.error('[QRScanner] photo', e);
+    busy(null);
+    toast('照片無法讀取，請再拍一次');
+    if (photo) URL.revokeObjectURL(photo.url);
+    if (wantCamera) resumeScan();
+  }
+}
+
+// ---------- 手動輸入（可帶文字辨識建議） ----------
+
+let manualPhotoUrl = null;
+let ocrRun = 0;
+
+function openManual(photo) {
+  if (manualPhotoUrl) URL.revokeObjectURL(manualPhotoUrl);
+  manualPhotoUrl = photo?.url || null;
+  photoEls.value.value = '';
+  photoEls.ocrCands.innerHTML = '';
+  if (photo) {
+    photoEls.title.textContent = '條碼讀不到';
+    photoEls.msg.textContent = '照片裡的條碼解不出來。下面是從標籤文字辨識出的候選，請核對後點選，或直接輸入。';
+    photoEls.img.src = photo.url;
+    photoEls.img.hidden = false;
+    photoEls.ocrBox.hidden = false;
+    runOcr(photo.img);
+  } else {
+    photoEls.title.textContent = '手動輸入';
+    photoEls.msg.textContent = '輸入標籤上的 SN、PN 或 PPID。';
+    photoEls.img.hidden = true;
+    photoEls.ocrBox.hidden = true;
+  }
+  photoEls.dlg.showModal();
+}
+
+/** 文字辨識（第一次使用時才下載，約 7 MB，之後會快取） */
+let ocrWorkerPromise = null;
+function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    const base = new URL('../vendor/tesseract/', import.meta.url).href;
+    ocrWorkerPromise = import('../vendor/tesseract/tesseract.esm.min.js').then((mod) => {
+      const T = mod.default || mod;
+      return T.createWorker('eng', 1, {
+        workerPath: base + 'worker.min.js',
+        corePath: base.replace(/\/$/, ''),
+        langPath: base + 'lang',
+      });
+    });
+    ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
+  }
+  return ocrWorkerPromise;
+}
+
+/** 從辨識文字找出像 SN / PN / 序號的字串 */
+function ocrCandidates(text) {
+  const out = [];
+  const add = (v) => { v = v.toUpperCase().replace(/\s+/g, ''); if (v.length >= 6 && !out.includes(v)) out.push(v); };
+  const t = text.replace(/[|‘’'"`]/g, ' ');
+  // 「SN2305168997」「SN:80AD…」「S/N 123…」
+  for (const m of t.matchAll(/\b(S\s*\/?\s*N|P\s*\/?\s*N)\s*[:：#]?\s*([0-9A-Z][0-9A-Z-]{5,})/gi)) {
+    const key = m[1].replace(/[\s/]/g, '').toUpperCase();
+    add(key === 'SN' && /^\d+$/.test(m[2]) ? 'SN' + m[2] : `${key}:${m[2]}`);
+  }
+  // 其他含數字的長字串（例如 PPID）
+  for (const m of t.matchAll(/\b[0-9A-Z][0-9A-Z-]{7,}\b/gi)) if (/\d/.test(m[0]) && /\d.*\d.*\d/.test(m[0])) add(m[0]);
+  return out.slice(0, 8);
+}
+
+async function runOcr(img) {
+  const run = ++ocrRun;
+  photoEls.ocrStatus.textContent = '文字辨識中…（第一次使用需下載約 7 MB）';
+  try {
+    const worker = await getOcrWorker();
+    const c = photoCanvas(img, 2000);
+    const { data } = await worker.recognize(c);
+    if (run !== ocrRun) return;
+    const cands = ocrCandidates(data.text || '');
+    photoEls.ocrCands.innerHTML = '';
+    if (!cands.length) {
+      photoEls.ocrStatus.textContent = '沒有辨識到像序號的文字，請直接輸入。';
+      return;
+    }
+    photoEls.ocrStatus.textContent = '文字辨識可能有錯字（例如 3 和 2、6 和 5），請務必核對：';
+    for (const v of cands) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = v;
+      b.addEventListener('click', () => { photoEls.value.value = v; photoEls.value.focus(); });
+      photoEls.ocrCands.appendChild(b);
+    }
+  } catch (e) {
+    console.error('[QRScanner] OCR', e);
+    if (run === ocrRun) photoEls.ocrStatus.textContent = '文字辨識無法使用，請直接輸入。';
+  }
+}
+
+photoEls.dlg.addEventListener('close', () => {
+  ocrRun++;
+  const v = photoEls.value.value.trim();
+  if (photoEls.dlg.returnValue === 'ok' && v) {
+    el.home.hidden = true;
+    el.scanner.hidden = false;
+    showResult({ value: v, kind: '手動輸入' });
+  } else if (wantCamera) {
+    resumeScan();
+  }
+  if (manualPhotoUrl) { URL.revokeObjectURL(manualPhotoUrl); manualPhotoUrl = null; }
+});
+
+photoEls.input.addEventListener('change', () => handlePhoto(photoEls.input.files?.[0]));
+$('btnPhoto').addEventListener('click', openPhoto);
+$('btnPhotoHome').addEventListener('click', openPhoto);
+$('btnManualHome').addEventListener('click', () => openManual(null));
 el.btnStop.addEventListener('click', closeCamera);
 el.modeBar.addEventListener('click', (ev) => { const b = ev.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
 renderModeBar();

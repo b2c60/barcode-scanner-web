@@ -10,6 +10,8 @@
 - 相機預覽，只讀白框內的條碼；一張標籤有多個條碼時列出讓你選，或全部加入暫存
 - 掃描模式切換：全部（預設）／一維條碼（扁長白框、只解一維格式，較快）／2D（方框、只解 Data Matrix、QR、PDF417），各模式各自記住變焦
 - 一維條碼補線處理：熱感印表機印字頭壞點造成粗黑條中間有細白線時，掃描會輪流試「補線」後的畫面，避免讀錯（例如 SK hynix 記憶體上方 SN 條碼）
+- 拍照辨識：即時掃描讀不到時，按「拍照辨識」用手機相機拍一張高解析度照片，會用多種解析度與補線處理解碼，標籤上讀到的條碼全部列出來選
+- 照片也解不出條碼時，用文字辨識（tesseract.js，第一次使用下載約 7 MB）列出像 SN / PN 的文字讓你核對，或直接手動輸入（類型記為「手動輸入」）
 - 支援格式：QR code、Data Matrix、PDF417、Code 128 / 39 / 93、EAN-13 / 8、UPC-A / E、ITF
 - 解析規則與 iOS 版相同：Dell PPID（23 碼）、MH10 / ISO 15434 Data Matrix、括號欄位格式 (L)規格(S)序號(P)料號（SK hynix 記憶體 Data Matrix）、SN: / PN: 文字、SN 開頭序號、商品條碼檢查碼與 GS1 國碼
 - 料件類別下拉選單（CPU、SSD、RAM、HSK、FAN、Riser、BP、Chassis、PSU、cable、Mechanical part、HPM、PERC）：會記住上次選的類別並套用到下一筆，暫存清單裡也能改；LINE 訊息與 CSV 都會帶出類別
@@ -29,6 +31,7 @@
 ## 技術
 - 相機：`getUserMedia`（必須 HTTPS）
 - 解碼：[barcode-detector](https://github.com/Sec-ant/barcode-detector) 3.2.6 ponyfill，底層為 zxing-cpp WebAssembly（`vendor/`，MIT）。所有瀏覽器都用同一個解碼器，結果一致，Data Matrix 內的 GS 分隔字元會保留
+- 文字辨識：[tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 與英文 LSTM 模型（`vendor/tesseract/`，Apache-2.0），只在需要時載入
 - 解析邏輯：`js/codeinfo.js`（由 `CodeInfo.swift`、`PPID.swift` 移植）
 
 ## 部署
