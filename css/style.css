@@ -118,3 +118,6 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .cat-select.unset { color: #ff9f0a; }
 .rec-cat { background: #3a3a3c; color: var(--text); border: 0; border-radius: 6px; padding: 3px 6px; font-size: .8rem; }
 .rec-cat.unset { color: #ff9f0a; }
+.cam-info { align-self: center; font-size: .75rem; color: rgba(255,255,255,.7); }
+.zoom span { min-width: 2.6em; text-align: right; }
+.tip { text-align: center; max-width: 92vw; }

@@ -30,7 +30,7 @@ const el = {
   home: $('home'), homeMsg: $('homeMsg'), btnStart: $('btnStart'),
   scanner: $('scanner'), video: $('video'), scanBox: $('scanBox'), focusMark: $('focusMark'),
   camStatus: $('camStatus'), camSelect: $('camSelect'), btnTorch: $('btnTorch'),
-  zoomWrap: $('zoomWrap'), zoom: $('zoom'), btnStop: $('btnStop'),
+  zoomWrap: $('zoomWrap'), zoom: $('zoom'), zoomVal: $('zoomVal'), camInfo: $('camInfo'), btnStop: $('btnStop'),
   tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resCat: $('resCat'), resState: $('resState'),
   resFields: $('resFields'), resText: $('resText'), btnLine: $('btnLine'), btnOpenUrl: $('btnOpenUrl'),
   btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'),
@@ -230,7 +230,8 @@ function cameraErrorText(e) {
 
 async function openStream() {
   const saved = localStorage.getItem(CAM_KEY);
-  const base = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  // 解析度越高，一維條碼的細線越容易解出來
+  const base = { width: { ideal: 2560 }, height: { ideal: 1440 } };
   const tries = [];
   if (saved) tries.push({ video: { ...base, deviceId: { exact: saved } }, audio: false });
   tries.push({ video: { ...base, facingMode: { ideal: 'environment' } }, audio: false });
@@ -338,17 +339,45 @@ async function setupTrackFeatures() {
     el.zoom.max = Math.min(caps.zoom.max, 8);
     el.zoom.step = caps.zoom.step || 0.1;
     const saved = Number(localStorage.getItem(ZOOM_KEY));
-    const z = saved && saved >= caps.zoom.min && saved <= caps.zoom.max ? saved : (track.getSettings().zoom || caps.zoom.min);
+    let z;
+    if (saved && saved >= caps.zoom.min && saved <= caps.zoom.max) {
+      z = saved;
+    } else {
+      z = defaultZoom();
+    }
     el.zoom.value = z;
-    if (saved) applyZoom(z);
+    if (z !== (track.getSettings().zoom || caps.zoom.min)) await applyZoom(z);
+    updateZoomLabel();
     el.zoomWrap.hidden = false;
   } else {
     el.zoomWrap.hidden = true;
+    updateZoomLabel();
   }
 }
 
 async function applyZoom(z) {
   try { await track.applyConstraints({ advanced: [{ zoom: Number(z) }] }); } catch { /* 忽略 */ }
+  updateZoomLabel();
+}
+
+/**
+ * iPhone 的「三鏡頭 / 雙廣角」相機在變焦 1 時是超廣角，畫面很廣、條碼很小，
+ * 一維條碼的細線常常不到 2 個像素而解不出來。預設拉到主鏡頭約 1.5 倍
+ * （iOS 靠近時仍會自動切到微距）。
+ */
+function defaultZoom() {
+  const label = track?.label || '';
+  const multiLens = /三鏡頭|雙廣角|雙鏡頭|Triple|Dual Wide|Dual/i.test(label);
+  if (!multiLens) return track.getSettings().zoom || caps.zoom.min;
+  const mainLens = caps.zoom.min < 1 ? 1 : 2; // 有些版本把超廣角標成 0.5
+  return Math.min(caps.zoom.max, mainLens * 1.5);
+}
+
+function updateZoomLabel() {
+  const s = track?.getSettings?.() || {};
+  const z = Number(el.zoom.value);
+  el.zoomVal.textContent = `${z.toFixed(1)}x`;
+  el.camInfo.textContent = s.width && s.height ? `${Math.max(s.width, s.height)}×${Math.min(s.width, s.height)}` : '';
 }
 
 // ---------- 白框與偵測範圍 ----------
@@ -391,10 +420,14 @@ const ctx = canvas.getContext('2d', { willReadFrequently: true });
 const COLLECT_MS = 600; // 偵測到後再收集一下，把同一張標籤上的其他條碼一起抓到
 let collected = null;
 let collectUntil = 0;
+let upscale = false;
+let scanStarted = 0;
 
 function resumeScan() {
   hideCards();
   collected = null;
+  scanStarted = performance.now();
+  el.tip.textContent = '將條碼放進白框內';
   if (scanning || !track) return;
   scanning = true;
   loop();
@@ -404,17 +437,28 @@ async function loop() {
   if (!scanning) return;
   const r = boxInVideo();
   if (r && r.w > 10 && r.h > 10) {
-    // 解析度上限 1600px，避免低階手機太慢
-    const s = Math.min(1, 1600 / Math.max(r.w, r.h));
-    canvas.width = Math.round(r.w * s);
-    canvas.height = Math.round(r.h * s);
-    ctx.drawImage(el.video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
-    try {
-      const codes = await detector.detect(canvas);
-      if (codes.length) onDetected(codes);
-    } catch (e) {
-      console.warn('[QRScanner] detect', e);
+    // 每隔一張把畫面放大 2 倍再解：細線只有 1.5 到 2 像素的一維條碼，放大後較容易解出
+    upscale = !upscale;
+    const maxDim = upscale ? 2400 : 1600;
+    const want = upscale ? 2 : 1;
+    const s = Math.min(want, maxDim / Math.max(r.w, r.h));
+    if (!upscale || s > 1.2) {
+      canvas.width = Math.round(r.w * s);
+      canvas.height = Math.round(r.h * s);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(el.video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
+      try {
+        const codes = await detector.detect(canvas);
+        if (codes.length) onDetected(codes);
+      } catch (e) {
+        console.warn('[QRScanner] detect', e);
+      }
     }
+  }
+  // 掃了一陣子都沒讀到：提示放大或靠近
+  if (!collected && scanStarted && performance.now() - scanStarted > 5000) {
+    el.tip.textContent = '讀不到？一維條碼請拉大變焦或靠近一點，讓條碼橫向填滿白框';
   }
   if (collected && performance.now() >= collectUntil) {
     finishCollect();

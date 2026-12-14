@@ -19,7 +19,7 @@ export const KIND_NAMES = {
 
 /** 料件類別（下拉選單選項） */
 export const CATEGORIES = [
-  'CPU', 'SSD', 'RAM', 'HSK', 'FAN', 'Riser', 'BP', 'Chassis', 'PSU', 'cable', 'Mechanical part', 'HPM',
+  'CPU', 'SSD', 'RAM', 'HSK', 'FAN', 'Riser', 'BP', 'Chassis', 'PSU', 'cable', 'Mechanical part', 'HPM', 'PERC',
 ];
 
 export const SCAN_FORMATS = [
