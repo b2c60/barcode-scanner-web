@@ -2,6 +2,8 @@
 
 由 iOS SwiftUI 版「條碼掃描」移植的網頁版。打開網址、按「開啟相機」，就能用手機、平板或筆電的相機掃描 QR code、Data Matrix、PDF417 與一維條碼，並解析 Dell PPID、SN / PN、商品條碼。
 
+網址：https://b2c60.github.io/barcode-scanner-web/
+
 純靜態網頁，沒有後端；掃描資料只存在使用者自己的瀏覽器（localStorage），不會上傳。
 
 ## 功能
