@@ -1,5 +1,5 @@
 // 離線快取：先走網路（拿到最新版），沒網路時用快取
-const CACHE = 'qrscanner-v3';
+const CACHE = 'qrscanner-v4';
 const ASSETS = [
   './', 'index.html', 'css/style.css', 'js/app.js', 'js/codeinfo.js',
   'vendor/ponyfill.js', 'vendor/zxing-exported.js', 'vendor/zxing_reader.wasm',

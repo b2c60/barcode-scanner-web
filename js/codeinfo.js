@@ -27,6 +27,9 @@ export const SCAN_FORMATS = [
   'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf',
 ];
 
+export const LINEAR_FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf'];
+export const MATRIX_FORMATS = ['data_matrix', 'qr_code', 'pdf417'];
+
 export function kindName(format, value = '') {
   if (format === 'itf' && /^\d{14}$/.test(value)) return 'ITF-14';
   return KIND_NAMES[format] || format;

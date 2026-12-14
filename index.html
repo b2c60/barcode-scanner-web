@@ -33,6 +33,7 @@
   <section id="scanner" class="scanner" hidden>
     <video id="video" playsinline muted autoplay></video>
     <div id="scanBox" class="scan-box"></div>
+    <div id="boxLabel" class="box-label" hidden></div>
     <div id="focusMark" class="focus-mark"></div>
     <div id="camStatus" class="cam-status" hidden></div>
 
@@ -42,6 +43,11 @@
       <label id="zoomWrap" class="zoom" hidden>變焦 <input id="zoom" type="range"> <span id="zoomVal"></span></label>
       <span id="camInfo" class="cam-info"></span>
       <button id="btnStop" class="tool" type="button">關閉相機</button>
+      <div id="modeBar" class="mode-bar" role="group" aria-label="掃描模式">
+        <button type="button" data-mode="all">全部</button>
+        <button type="button" data-mode="1d">一維條碼</button>
+        <button type="button" data-mode="2d">2D</button>
+      </div>
     </div>
 
     <div class="bottom">

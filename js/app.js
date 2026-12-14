@@ -1,6 +1,6 @@
 import { BarcodeDetector, prepareZXingModule } from '../vendor/ponyfill.js';
 import {
-  SCAN_FORMATS, CATEGORIES, kindName, codeInfo, hasFields, fields, summary, visible,
+  SCAN_FORMATS, LINEAR_FORMATS, MATRIX_FORMATS, CATEGORIES, kindName, codeInfo, hasFields, fields, summary, visible,
   messageForOne, messageForMany, toCSV,
 } from './codeinfo.js';
 
@@ -21,7 +21,15 @@ function loadDecoder() {
 }
 // 先指定 .wasm 位置（自己網站上的檔案），再建立 detector，避免去外部 CDN 下載
 loadDecoder().catch(() => {});
-const detector = new BarcodeDetector({ formats: SCAN_FORMATS });
+// 掃描模式：全部 / 一維條碼 / 2D（Data Matrix、QR、PDF417）
+const MODES = {
+  all: { label: '全部', formats: SCAN_FORMATS },
+  '1d': { label: '一維條碼', formats: LINEAR_FORMATS },
+  '2d': { label: '2D（Data Matrix / QR）', formats: MATRIX_FORMATS },
+};
+const detectors = Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, new BarcodeDetector({ formats: m.formats })]));
+const MODE_KEY = 'qrscanner.mode';
+let mode = MODES[localStorage.getItem(MODE_KEY)] ? localStorage.getItem(MODE_KEY) : 'all';
 
 // ---------- DOM ----------
 
@@ -30,7 +38,7 @@ const el = {
   home: $('home'), homeMsg: $('homeMsg'), btnStart: $('btnStart'),
   scanner: $('scanner'), video: $('video'), scanBox: $('scanBox'), focusMark: $('focusMark'),
   camStatus: $('camStatus'), camSelect: $('camSelect'), btnTorch: $('btnTorch'),
-  zoomWrap: $('zoomWrap'), zoom: $('zoom'), zoomVal: $('zoomVal'), camInfo: $('camInfo'), btnStop: $('btnStop'),
+  modeBar: $('modeBar'), boxLabel: $('boxLabel'), zoomWrap: $('zoomWrap'), zoom: $('zoom'), zoomVal: $('zoomVal'), camInfo: $('camInfo'), btnStop: $('btnStop'),
   tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resCat: $('resCat'), resState: $('resState'),
   resFields: $('resFields'), resText: $('resText'), btnLine: $('btnLine'), btnOpenUrl: $('btnOpenUrl'),
   btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'),
@@ -194,6 +202,8 @@ if (!window.isSecureContext) {
 
 const CAM_KEY = 'qrscanner.camera';
 const ZOOM_KEY = 'qrscanner.zoom';
+/** 每個模式各自記住變焦 */
+const zoomKey = () => `${ZOOM_KEY}.${mode}`;
 let stream = null;
 let track = null;
 let wantCamera = false;
@@ -338,7 +348,7 @@ async function setupTrackFeatures() {
     el.zoom.min = caps.zoom.min;
     el.zoom.max = Math.min(caps.zoom.max, 8);
     el.zoom.step = caps.zoom.step || 0.1;
-    const saved = Number(localStorage.getItem(ZOOM_KEY));
+    const saved = Number(localStorage.getItem(zoomKey()));
     let z;
     if (saved && saved >= caps.zoom.min && saved <= caps.zoom.max) {
       z = saved;
@@ -386,10 +396,50 @@ let boxRect = { x: 0, y: 0, w: 0, h: 0 };
 function layoutBox() {
   const cw = el.scanner.clientWidth;
   const ch = el.scanner.clientHeight;
-  const w = Math.min(Math.max(200, cw - 40), 720);
-  const h = cw > 900 ? 280 : 220;
+  const wide = cw > 900;
+  let w;
+  let h;
+  if (mode === '2d') {
+    // 正方形：小張 Data Matrix 可以靠近，旁邊的一維條碼不會被讀到
+    w = h = Math.min(cw - 80, ch * 0.45, wide ? 360 : 300);
+  } else {
+    w = Math.min(Math.max(200, cw - 40), wide ? 820 : 720);
+    // 一維條碼用扁長框，讓條碼橫向填滿
+    h = mode === '1d' ? (wide ? 170 : 130) : (wide ? 280 : 220);
+  }
   boxRect = { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
   Object.assign(el.scanBox.style, { left: `${boxRect.x}px`, top: `${boxRect.y}px`, width: `${w}px`, height: `${h}px` });
+  el.boxLabel.textContent = mode === 'all' ? '' : `只讀${MODES[mode].label}`;
+  el.boxLabel.hidden = mode === 'all';
+  Object.assign(el.boxLabel.style, { top: `${boxRect.y - 30}px` });
+}
+
+function renderModeBar() {
+  for (const b of el.modeBar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.mode === mode);
+}
+
+async function setMode(m) {
+  if (!MODES[m] || m === mode) return;
+  mode = m;
+  localStorage.setItem(MODE_KEY, m);
+  renderModeBar();
+  layoutBox();
+  collected = null;
+  scanStarted = performance.now();
+  if (el.resultCard.hidden && el.pickCard.hidden) el.tip.textContent = tipText();
+  // 換成這個模式記住的變焦
+  if (track && caps.zoom && !el.zoomWrap.hidden) {
+    const saved = Number(localStorage.getItem(zoomKey()));
+    const z = saved && saved >= caps.zoom.min && saved <= caps.zoom.max ? saved : defaultZoom();
+    el.zoom.value = z;
+    await applyZoom(z);
+  }
+}
+
+function tipText() {
+  if (mode === '1d') return '讓一維條碼橫向填滿白框';
+  if (mode === '2d') return '將 Data Matrix / QR 放進方框內';
+  return '將條碼放進白框內';
 }
 window.addEventListener('resize', layoutBox);
 
@@ -427,7 +477,7 @@ function resumeScan() {
   hideCards();
   collected = null;
   scanStarted = performance.now();
-  el.tip.textContent = '將條碼放進白框內';
+  el.tip.textContent = tipText();
   if (scanning || !track) return;
   scanning = true;
   loop();
@@ -449,7 +499,7 @@ async function loop() {
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(el.video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
       try {
-        const codes = await detector.detect(canvas);
+        const codes = await detectors[mode].detect(canvas);
         if (codes.length) onDetected(codes);
       } catch (e) {
         console.warn('[QRScanner] detect', e);
@@ -654,6 +704,8 @@ function saveCSV(rawName, clear) {
 
 el.btnStart.addEventListener('click', () => { unlockAudio(); startCamera(); });
 el.btnStop.addEventListener('click', closeCamera);
+el.modeBar.addEventListener('click', (ev) => { const b = ev.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
+renderModeBar();
 el.btnNext.addEventListener('click', resumeScan);
 el.btnRescan.addEventListener('click', resumeScan);
 el.btnCopy.addEventListener('click', async () => { if (current) { await copyText(current.value); el.btnCopy.textContent = '已複製'; } });
@@ -670,11 +722,11 @@ el.btnOpenUrl.addEventListener('click', () => { const u = current && webURL(curr
 
 el.camSelect.addEventListener('change', () => {
   localStorage.setItem(CAM_KEY, el.camSelect.value);
-  localStorage.removeItem(ZOOM_KEY);
+  Object.keys(MODES).forEach((m) => localStorage.removeItem(`${ZOOM_KEY}.${m}`));
   startCamera();
 });
 el.zoom.addEventListener('input', () => {
-  localStorage.setItem(ZOOM_KEY, el.zoom.value);
+  localStorage.setItem(zoomKey(), el.zoom.value);
   applyZoom(el.zoom.value);
 });
 el.btnTorch.addEventListener('click', async () => {
