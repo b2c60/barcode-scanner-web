@@ -41,7 +41,7 @@ const el = {
   modeBar: $('modeBar'), boxLabel: $('boxLabel'), zoomWrap: $('zoomWrap'), zoom: $('zoom'), zoomVal: $('zoomVal'), camInfo: $('camInfo'), btnStop: $('btnStop'),
   tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resCat: $('resCat'), resState: $('resState'),
   resFields: $('resFields'), resText: $('resText'), btnLine: $('btnLine'), btnOpenUrl: $('btnOpenUrl'),
-  btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'),
+  btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'), btnRedo: $('btnRedo'),
   pickCard: $('pickCard'), pickList: $('pickList'), btnAddAll: $('btnAddAll'), btnRescan: $('btnRescan'),
   btnList: $('btnList'), count: $('count'),
   listView: $('listView'), btnBack: $('btnBack'), listEmpty: $('listEmpty'), records: $('records'),
@@ -566,6 +566,7 @@ function renderFields(dl, info) {
 function showResult(code) {
   current = code;
   const isNew = addRecord(code.value, code.kind);
+  current.isNew = isNew;
   el.tip.hidden = true;
   el.pickCard.hidden = true;
   el.resKind.textContent = code.kind;
@@ -707,6 +708,16 @@ el.btnStop.addEventListener('click', closeCamera);
 el.modeBar.addEventListener('click', (ev) => { const b = ev.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
 renderModeBar();
 el.btnNext.addEventListener('click', resumeScan);
+// 重新掃描：這筆是剛加入的就從暫存移除（掃錯、不要的），已在清單中的舊紀錄不動
+el.btnRedo.addEventListener('click', () => {
+  if (current?.isNew) {
+    records = records.filter((r) => r.value !== current.value);
+    persist();
+    toast('已捨棄這筆，重新掃描');
+  }
+  current = null;
+  resumeScan();
+});
 el.btnRescan.addEventListener('click', resumeScan);
 el.btnCopy.addEventListener('click', async () => { if (current) { await copyText(current.value); el.btnCopy.textContent = '已複製'; } });
 const curCategory = () => el.resCat.value;

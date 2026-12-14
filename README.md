@@ -12,6 +12,7 @@
 - 支援格式：QR code、Data Matrix、PDF417、Code 128 / 39 / 93、EAN-13 / 8、UPC-A / E、ITF
 - 解析規則與 iOS 版相同：Dell PPID（23 碼）、MH10 / ISO 15434 Data Matrix、SN: / PN: 文字、SN 開頭序號、商品條碼檢查碼與 GS1 國碼
 - 料件類別下拉選單（CPU、SSD、RAM、HSK、FAN、Riser、BP、Chassis、PSU、cable、Mechanical part、HPM、PERC）：會記住上次選的類別並套用到下一筆，暫存清單裡也能改；LINE 訊息與 CSV 都會帶出類別
+- 結果畫面「重新掃描」：剛加入暫存的這筆會被捨棄（掃錯或不要的），再回到掃描；「繼續掃描」則保留這筆
 - 暫存清單（關掉瀏覽器仍保留，相同內容不重複）、傳到 LINE、系統分享、複製、開啟網址
 - 存成 CSV（UTF-8 含 BOM，Excel 開中文不亂碼）
 - 支援時會出現：相機切換、變焦、手電筒、點畫面對焦
