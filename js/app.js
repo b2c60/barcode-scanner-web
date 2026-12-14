@@ -1,6 +1,6 @@
 import { BarcodeDetector, prepareZXingModule } from '../vendor/ponyfill.js';
 import {
-  SCAN_FORMATS, kindName, codeInfo, hasFields, fields, summary, visible,
+  SCAN_FORMATS, CATEGORIES, kindName, codeInfo, hasFields, fields, summary, visible,
   messageForOne, messageForMany, toCSV,
 } from './codeinfo.js';
 
@@ -31,7 +31,7 @@ const el = {
   scanner: $('scanner'), video: $('video'), scanBox: $('scanBox'), focusMark: $('focusMark'),
   camStatus: $('camStatus'), camSelect: $('camSelect'), btnTorch: $('btnTorch'),
   zoomWrap: $('zoomWrap'), zoom: $('zoom'), btnStop: $('btnStop'),
-  tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resState: $('resState'),
+  tip: $('tip'), resultCard: $('resultCard'), resKind: $('resKind'), resCat: $('resCat'), resState: $('resState'),
   resFields: $('resFields'), resText: $('resText'), btnLine: $('btnLine'), btnOpenUrl: $('btnOpenUrl'),
   btnCopy: $('btnCopy'), btnShare: $('btnShare'), btnNext: $('btnNext'),
   pickCard: $('pickCard'), pickList: $('pickList'), btnAddAll: $('btnAddAll'), btnRescan: $('btnRescan'),
@@ -53,11 +53,38 @@ function persist() {
   el.count.textContent = records.length;
 }
 /** 加入暫存；相同內容已存在時回傳 false */
-function addRecord(value, kind) {
+function addRecord(value, kind, category = lastCategory()) {
   if (records.some((r) => r.value === value)) return false;
-  records.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), date: new Date().toISOString(), kind, value });
+  records.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), date: new Date().toISOString(), kind, value, category });
   persist();
   return true;
+}
+
+// ---------- 料件類別 ----------
+
+const CAT_KEY = 'qrscanner.category';
+/** 上次選的類別，新掃到的條碼預設套用（連續掃同一種料件時不用每次選） */
+function lastCategory() { return localStorage.getItem(CAT_KEY) || ''; }
+
+function fillCategorySelect(sel, value) {
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = '未選擇';
+  sel.appendChild(none);
+  for (const c of CATEGORIES) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = c;
+    sel.appendChild(o);
+  }
+  sel.value = value || '';
+  sel.classList.toggle('unset', !value);
+}
+
+function setCategory(value, category) {
+  const r = records.find((x) => x.value === value);
+  if (r) { r.category = category; persist(); }
 }
 persist();
 
@@ -448,6 +475,8 @@ function showResult(code) {
   el.tip.hidden = true;
   el.pickCard.hidden = true;
   el.resKind.textContent = code.kind;
+  const rec = records.find((r) => r.value === code.value);
+  fillCategorySelect(el.resCat, rec?.category ?? lastCategory());
   el.resState.textContent = isNew ? '已加入暫存' : '已在暫存清單中';
   el.resState.className = 'state ' + (isNew ? 'new' : 'dup');
   renderFields(el.resFields, codeInfo(code.value, code.kind));
@@ -500,7 +529,17 @@ function renderList() {
     const li = document.createElement('li');
     const top = document.createElement('div');
     top.className = 'rec-top';
-    top.textContent = `${r.kind} · ${new Date(r.date).toLocaleString('zh-TW', { hour12: false })}`;
+    const catSel = document.createElement('select');
+    catSel.className = 'rec-cat';
+    catSel.setAttribute('aria-label', '料件類別');
+    fillCategorySelect(catSel, r.category);
+    catSel.addEventListener('change', () => {
+      catSel.classList.toggle('unset', !catSel.value);
+      setCategory(r.value, catSel.value);
+    });
+    const meta = document.createElement('span');
+    meta.textContent = `${r.kind} · ${new Date(r.date).toLocaleString('zh-TW', { hour12: false })}`;
+    top.append(catSel, meta);
     const main = document.createElement('div');
     main.className = 'rec-main';
     main.textContent = summary(info) || visible(r.value);
@@ -522,7 +561,7 @@ function renderList() {
       act.appendChild(b);
     };
     mk('複製', () => copyText(r.value));
-    mk('傳到 LINE', () => sendToLine(messageForOne(r.value, r.kind)));
+    mk('傳到 LINE', () => sendToLine(messageForOne(r.value, r.kind, r.category)));
     mk('刪除', () => {
       records = records.filter((x) => x.id !== r.id);
       persist();
@@ -574,8 +613,15 @@ el.btnStop.addEventListener('click', closeCamera);
 el.btnNext.addEventListener('click', resumeScan);
 el.btnRescan.addEventListener('click', resumeScan);
 el.btnCopy.addEventListener('click', async () => { if (current) { await copyText(current.value); el.btnCopy.textContent = '已複製'; } });
-el.btnShare.addEventListener('click', () => current && shareText(messageForOne(current.value, current.kind)));
-el.btnLine.addEventListener('click', () => current && sendToLine(messageForOne(current.value, current.kind)));
+const curCategory = () => el.resCat.value;
+el.btnShare.addEventListener('click', () => current && shareText(messageForOne(current.value, current.kind, curCategory())));
+el.btnLine.addEventListener('click', () => current && sendToLine(messageForOne(current.value, current.kind, curCategory())));
+el.resCat.addEventListener('change', () => {
+  const v = el.resCat.value;
+  el.resCat.classList.toggle('unset', !v);
+  localStorage.setItem(CAT_KEY, v);
+  if (current) setCategory(current.value, v);
+});
 el.btnOpenUrl.addEventListener('click', () => { const u = current && webURL(current.value); if (u) window.open(u, '_blank', 'noopener'); });
 
 el.camSelect.addEventListener('change', () => {

@@ -111,3 +111,10 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 @media (min-width: 900px) {
   .card { max-width: 640px; }
 }
+
+/* 料件類別 */
+.cat-row { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: .92rem; color: var(--muted); }
+.cat-select { flex: 1; max-width: 240px; background: #3a3a3c; color: var(--text); border: 0; border-radius: 8px; padding: 7px 10px; font-size: 1rem; }
+.cat-select.unset { color: #ff9f0a; }
+.rec-cat { background: #3a3a3c; color: var(--text); border: 0; border-radius: 6px; padding: 3px 6px; font-size: .8rem; }
+.rec-cat.unset { color: #ff9f0a; }

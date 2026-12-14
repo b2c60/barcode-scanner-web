@@ -17,6 +17,11 @@ export const KIND_NAMES = {
   itf: 'Interleaved 2 of 5',
 };
 
+/** 料件類別（下拉選單選項） */
+export const CATEGORIES = [
+  'CPU', 'SSD', 'RAM', 'HSK', 'FAN', 'Riser', 'BP', 'Chassis', 'PSU', 'cable', 'Mechanical part', 'HPM',
+];
+
 export const SCAN_FORMATS = [
   'qr_code', 'data_matrix', 'pdf417', 'code_128', 'code_39', 'code_93',
   'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf',
@@ -199,10 +204,11 @@ export function fmtDate(d, withSec = false) {
 }
 
 /** 單筆 LINE 訊息 */
-export function messageForOne(value, kind) {
+export function messageForOne(value, kind, category = '') {
   const info = codeInfo(value, kind);
-  if (!hasFields(info)) return visible(value);
-  const lines = [`[${kind}]`, ...fields(info).map(([k, v]) => `${k}: ${v}`)];
+  const head = category ? `[${category}] ` : '';
+  if (!hasFields(info)) return head ? `${head}${visible(value)}` : visible(value);
+  const lines = [`${head}[${kind}]`, ...fields(info).map(([k, v]) => `${k}: ${v}`)];
   if (!info.ppid && !info.gtin) lines.push(`內容: ${visible(value)}`);
   return lines.join('\n');
 }
@@ -212,11 +218,12 @@ export function messageForMany(records, now = new Date()) {
   const out = [`條碼掃描 共 ${records.length} 筆（${fmtDate(now)}）`];
   [...records].reverse().forEach((r, i) => {
     const info = codeInfo(r.value, r.kind);
+    const cat = r.category ? `[${r.category}] ` : '';
     if (info.ppid) {
       const p = info.ppid;
-      out.push(`${i + 1}. ${p.formatted}\n   DP/N ${p.partNumber}｜日期碼 ${p.dateCode}｜版本 ${p.revision}`);
+      out.push(`${i + 1}. ${cat}${p.formatted}\n   DP/N ${p.partNumber}｜日期碼 ${p.dateCode}｜版本 ${p.revision}`);
     } else {
-      out.push(`${i + 1}. ${summary(info) ?? visible(r.value)}`);
+      out.push(`${i + 1}. ${cat}${summary(info) ?? visible(r.value)}`);
     }
   });
   return out.join('\n');
@@ -228,13 +235,13 @@ function csvEscape(s) {
 
 /** CSV 內容（不含 BOM），依掃描先後順序 */
 export function toCSV(records) {
-  const lines = ['時間,類型,內容,SN,PN,商品條碼,PPID,國家,DP/N,供應商,日期碼,流水號,版本'];
+  const lines = ['時間,料件類別,類型,內容,SN,PN,商品條碼,PPID,國家,DP/N,供應商,日期碼,流水號,版本'];
   for (const r of [...records].reverse()) {
     const info = codeInfo(r.value, r.kind);
     const p = info.ppid;
     const t = new Date(r.date);
     const time = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
-    const cols = [time, r.kind, visible(r.value), info.sn ?? '', info.pn ?? '', info.gtin ?? '',
+    const cols = [time, r.category ?? '', r.kind, visible(r.value), info.sn ?? '', info.pn ?? '', info.gtin ?? '',
       p?.formatted ?? '', p?.country ?? '', p?.partNumber ?? '', p?.supplier ?? '',
       p?.dateCode ?? '', p?.serial ?? '', p?.revision ?? ''];
     lines.push(cols.map(csvEscape).join(','));
